@@ -518,6 +518,49 @@ dialog button { display:block; margin:1.4em auto .5em; font-size:16px!important 
   #row button,#row .bloom,#row .bean,#world[data-complete=true] #action { animation:none!important }
 }
 
+/* 夜空下的悄悄话 */
+#chat {
+  position:absolute; z-index:6; left:50%; top:27%; transform:translate(-50%,-50%);
+  width:min(86vw,470px,78vh); text-align:center; color:#643444;
+  font-size:clamp(16px,min(4.8vw,3vh),24px);
+}
+#chat.paperTalk {
+  padding:1em 1.15em; background:linear-gradient(#fff9e7,#ffe7bc);
+  border:2px solid #fff7cb; border-radius:1.25em;
+  box-shadow:0 0 0 3px #aa694b,0 6px 0 2px #623049,0 14px 26px #10174275,inset 0 0 0 3px #f5cf91;
+}
+#chat.paperTalk::after {
+  content:""; position:absolute; left:57%; top:100%; width:1.1em; height:1.1em;
+  transform:translateY(-57%) rotate(45deg); background:#ffe7bc;
+  border:solid #fff7cb; border-width:0 2px 2px 0; box-shadow:3px 3px #995538;
+}
+#speech { white-space:pre-line; line-height:1.58; letter-spacing:.025em }
+#chat:not(.paperTalk) {
+  color:#fff6d7; text-shadow:0 2px 5px #151438,0 0 17px #573057;
+  font:700 clamp(19px,min(5.9vw,4.4vh),40px)/1.65 KaiTi,"Kaiti SC","PingFang SC",serif;
+  width:94%; white-space:nowrap;
+}
+#chat:not(.paperTalk)::before { content:"✦"; display:block; color:#ffd487; margin-bottom:.44em }
+#riddle { display:grid; grid-template-columns:1fr 1fr; gap:.68em; margin-top:.77em }
+#guess { grid-column:1/-1; background:#fffdf3; border:1.5px solid #dcb681; color:#632d3a;
+  text-align:center; border-radius:.66em; width:100%; min-width:0; padding:.54em; font:inherit; font-size:max(16px,.88em); user-select:text }
+#guess::placeholder { color:#a37865; font-weight:400 }
+#guess:focus { outline:2px solid #efa340 }
+#riddle button { padding:.54em; background:#ffcf61; color:#663025; border-radius:1.8em;
+  box-shadow:inset 0 0 0 2px #ffecae,0 2px 0 1px #b5693d; font-size:.9em }
+#riddle #unsure { background:#fff3db; box-shadow:0 2px 0 1px #c79772 }
+#riddle button:active { transform:translateY(2px) }
+#world[data-phase=talk] #actions { top:min(92%,calc(100% - 31px - env(safe-area-inset-bottom))) }
+#world[data-phase=count] #ending { top:20%; width:96% }
+#world[data-phase=count] #number { font-size:min(22vh,35vw) }
+@media(orientation:landscape) and (max-height:540px) {
+  #chat.paperTalk { left:25%; top:37%; width:41vw; font-size:16px; padding:.67em 1em }
+  #chat.paperTalk::after { left:96%; top:75%; transform:rotate(-45deg) }
+  #world[data-phase=talk] #actions { top:91% }
+}
+@media(max-width:540px) and (max-height:540px) {
+  #chat.paperTalk { top:48%; left:50%; width:85vw }
+}
 </style>
 </head>
 <body>
@@ -618,6 +661,14 @@ dialog button { display:block; margin:1.4em auto .5em; font-size:16px!important 
     <img id="messageTitle" alt="" hidden>
     <p id="messageText"></p>
   </section>
+  <section id="chat" hidden>
+    <p id="speech" aria-live="polite"></p>
+    <form id="riddle" hidden>
+      <input id="guess" placeholder="输入你的答案…" maxlength="48" aria-label="你的答案" autocomplete="off" enterkeyhint="done">
+      <button type="submit">猜猜看</button>
+      <button type="button" id="unsure">我不知道</button>
+    </form>
+  </section>
   <section id="ending" aria-live="polite" hidden>
     <div id="number"></div>
     <h2>顾兔兔，新年快乐呀！</h2>
@@ -677,6 +728,11 @@ dialog button { display:block; margin:1.4em auto .5em; font-size:16px!important 
   let context;
   let instruments;
   let enabled = false;
+  let volume = 1;
+  function soften(level) {
+    volume = level;
+    if (master) master.gain.setTargetAtTime(level, context.currentTime, .42);
+  }
   let output;
   let master;
   let barIndex = 0;
@@ -733,6 +789,7 @@ dialog button { display:block; margin:1.4em auto .5em; font-size:16px!important 
   function startMusic() {
     output = context.createGain();
     master = context.createGain();
+    master.gain.value = volume;
     output.connect(master).connect(context.destination);
     const echo = context.createDelay();
     echo.delayTime.value = step * 1.5;
@@ -854,7 +911,7 @@ dialog button { display:block; margin:1.4em auto .5em; font-size:16px!important 
     if (document.hidden) pause();
     else if (enabled) enable();
   });
-  window.farmSound = { enable, disable, play };
+  window.farmSound = { enable, disable, play, soften };
 })();
 
 function openFarmMail({sound, reduce, wait, unseal, arrive}) {
@@ -1048,8 +1105,10 @@ function openFarmMail({sound, reduce, wait, unseal, arrive}) {
     seed.heading = art['type' + i];
   });
 
-  // 留好结尾对话的位置，写好前直接进入跨年倒数。
-  const dialogue = [];
+  const grin = document.querySelector('.charm img');
+  const chat = $('chat'), speech = $('speech'), riddle = $('riddle'), guess = $('guess');
+  let tries = 0, talkStart = 0, turnBack = 0, laughUntil = 0;
+  let launchAt = 0, celebration = [];
   const planted = [];
   const clamp = value => Math.max(0, Math.min(1, value));
   const mix = (from, to, amount) => from + (to - from) * amount;
@@ -1748,7 +1807,12 @@ function openFarmMail({sound, reduce, wait, unseal, arrive}) {
       const {seed,slot,elapsed}=scene;
       const returning=scene.tending;
       const turn=reduce ? 1 : ease(returning ? -elapsed/.43 : elapsed/.72);
-      const displacement=wideStage() ? W*.098/A*turn : 0;
+      const chatting=world.dataset.phase==='talk';
+      const corner=chatting && W>H && H<=540 && W>540;
+      const shift=chatting ? 1-ease((time-talkStart)/.7) : 1;
+      const focus=corner ? .13*(turnBack ? 1-ease((time-turnBack)/.62) : 1) : 0;
+      const from=wideStage() ? .098 : 0;
+      const displacement=world.dataset.phase==='count' ? 0 : W/A*turn*mix(focus,from,shift);
       const flip=Math.abs(Math.cos(turn*Math.PI));
       const jump=Math.sin(turn*Math.PI);
       const blink=scene.age>0 ? Math.sin(Math.PI*clamp(scene.age/.61)) : 0;
@@ -1763,7 +1827,13 @@ function openFarmMail({sound, reduce, wait, unseal, arrive}) {
         picture(art.farmer,right,.023+bounce,-.647*flip,.838,-.055*jump);
       } else {
         picture(art.restRabbit,left,bounce,.701*flip,.929,nod*.63);
-        picture(art.restSausage,right,bounce,.611*flip,.798,-nod);
+        const facing=chatting ? ease((time-talkStart)/.48)*(turnBack ? 1-ease((time-turnBack)/.52) : 1) : 0;
+        const laugh=time<laughUntil;
+        const rock=laugh && !reduce ? Math.sin((laughUntil-time)*18) : 0;
+        const facingWidth=reduce ? 1 : Math.abs(Math.cos(facing*Math.PI));
+        const pose=facing>.5 ? (laugh ? grin : art.farmer) : art.restSausage;
+        picture(pose,right+facing*.067,bounce-.05*Math.abs(rock),
+          (facing>.5 ? -.611 : .611)*flip*facingWidth,.798,-nod-.09*facing+.18*rock);
       }
       if (!returning && turn<1) {
         picture(art.soil,0,.018,.57*(1-turn),.22*(1-turn),0,.5,.5);
@@ -1778,7 +1848,6 @@ function openFarmMail({sound, reduce, wait, unseal, arrive}) {
   const forms = ['peony','orbit','star','willow','dahlia'];
   const sky = $('sky');
   let scene = null;
-  let spoken = 0;
   function wideStage() {
     return W>H*1.36;
   }
@@ -1882,7 +1951,7 @@ function openFarmMail({sound, reduce, wait, unseal, arrive}) {
     enableSkyAdvance(false);
     if (planted.length===seeds.length) {
       world.dataset.complete='true';
-      action.textContent=dialogue.length ? '听听烤肠怎么说' : (letter ? '拆开信' : '点亮 2027');
+      action.textContent='听听烤肠怎么说';
       action.hidden=false;
       hint.hidden=true;
       if (scene.keyboard) action.focus({preventScroll:true});
@@ -2003,7 +2072,7 @@ function openFarmMail({sound, reduce, wait, unseal, arrive}) {
   function start() {
     sound.play('tap');
     planted.length=backgroundBlooms.length=0;
-    spoken=0;
+    celebration=[];
     scene=null;
     delete world.dataset.complete;
     setPhase('plant');
@@ -2056,12 +2125,17 @@ function openFarmMail({sound, reduce, wait, unseal, arrive}) {
     ctx.clearRect(0,0,W,H);
     weather(reduce?0:dt);
     if (world.dataset.phase==='plant') showGarden(dt);
-    else if (world.dataset.phase==='count') {
+    else if (world.dataset.phase==='talk') {
+      scene.age+=dt;
+      castScene();
+    } else if (world.dataset.phase==='count') {
+      drawCountdown();
       scene.age+=dt;
       castScene();
     }
     else if (canPlay()) {
       skyShow();
+      drawCelebration();
       paintYear();
     }
   }
@@ -2076,7 +2150,7 @@ function openFarmMail({sound, reduce, wait, unseal, arrive}) {
     $('read').hidden=phase!=='end'||!letter;
     $('question').hidden=true;
     hint.hidden=true;
-    action.hidden=['plant','count'].includes(phase);
+    action.hidden=['plant','count','talk'].includes(phase);
     message.hidden=true;
     sky.disabled=!canPlay();
     sky.style.cursor=canPlay()?'crosshair':'default';
@@ -2091,47 +2165,175 @@ function openFarmMail({sound, reduce, wait, unseal, arrive}) {
     sound.play('letter');
   }
   $('read').onclick=showLetter;
-  $('letter').onclose=()=>{ if(world.dataset.phase==='plant') countdown(); };
+  $('letter').onclose=()=>{ if(world.dataset.phase==='talk') countdown(); };
 
+  // Use the scene clock so a hidden tab never skips a line or the countdown.
+  function linger(seconds) {
+    const until=time+seconds;
+    return new Promise(resolve=>{
+      function tick() {
+        if (time>=until) resolve();
+        else requestAnimationFrame(tick);
+      }
+      tick();
+    });
+  }
+  function say(line) {
+    chat.hidden=false;
+    speech.textContent=line;
+    if (!reduce) speech.animate([{opacity:0,transform:'translateY(5px)'},{opacity:1,transform:'none'}],{duration:390});
+  }
+  function ask() {
+    say('顾兔兔，你猜我今年\n学会了哪句话？');
+    guess.value='';
+    riddle.hidden=false;
+  }
+  function beginTalk() {
+    setPhase('talk');
+    tries=turnBack=laughUntil=0;
+    talkStart=time;
+    chat.classList.add('paperTalk');
+    sound.play('tap');
+    ask();
+  }
+  riddle.onsubmit=e=>{
+    e.preventDefault();
+    if (guess.value.trim()) answer(false);
+    else guess.focus();
+  };
+  $('unsure').onclick=()=>answer(true);
+  async function answer(unsure) {
+    if (riddle.hidden) return;
+    const correct=!unsure && guess.value.replace(/[\s，。！？?!,.～~…“”「」]/g,'')==='你觉得呢';
+    guess.blur();
+    riddle.hidden=true;
+    tries++;
+    sound.play('tap');
+    if (!correct && tries<3) {
+      say(unsure ? '哦～你觉得呢？' : '你觉得呢？');
+      await linger(1.72);
+      ask();
+      return;
+    }
+    say(correct ? '对啦！' : '这都猜不出来呀');
+    await linger(1.36);
+    say(correct ? '鹅鹅鹅鹅鹅' : '你觉得呢？');
+    if (correct) laugh();
+    await linger(1.58);
+    say(correct ? '跟你学的，\n都快成我的口头禅了' : '你是不是一只笨兔兔');
+    if (!correct) laugh();
+    await linger(2.5);
+    chat.hidden=true;
+    chat.classList.remove('paperTalk');
+    turnBack=time;
+    sound.soften(.48);
+    if (!reduce) meteor(.82,.085);
+    await linger(2.1);
+    for (const [line,seconds] of [
+      ['其实，还有一件事',2.2],
+      ['今年发生了好多好多事情',2.6],
+      ['其中有一件，我一直觉得特别好',3.1],
+      ['就是认识了你',2.4],
+      ['真的很开心，顾兔兔',3.1]
+    ]) {
+      say(line);
+      await linger(seconds);
+    }
+    chat.hidden=true;
+    await linger(1.25);
+    if (!reduce) meteor(.76,.06);
+    await linger(.85);
+    say('好啦，快到时间了');
+    await linger(2);
+    say('一起倒数吧！');
+    action.textContent=letter ? '拆开信' : '一起迎接 2027';
+    action.hidden=false;
+    if (scene.keyboard) action.focus({preventScroll:true});
+  }
+  function laugh() {
+    laughUntil=time+1.46;
+    sound.play('goose');
+  }
+  function drawCountdown() {
+    ctx.save();
+    ctx.fillStyle='#030726';
+    ctx.globalAlpha=.67*ease((time-talkStart)/2.9);
+    ctx.fillRect(0,0,W,H);
+    ctx.restore();
+    if (!launchAt) return;
+    const age=time-launchAt;
+    const box={x:W*.5,y:H*.275,r:Math.min(W*.46,H*.29)};
+    const progress=reduce ? 1 : clamp(age/1.88);
+    drawRocket(celebration[0],W*.5,H*.68,box,progress);
+  }
+  function drawCelebration() {
+    if (!celebration.length) return;
+    const elapsed=time-revealTime;
+    if (elapsed>3.5) { celebration=[]; return; }
+    const r=Math.min(W*.46,H*.31);
+    ctx.save();
+    ctx.translate(W*.5,H*.275);
+    ctx.globalCompositeOperation='lighter';
+    ctx.lineCap='round';
+    celebration.forEach((bloom,i)=>{
+      const age=elapsed-i*.23;
+      if (age<0) return;
+      const radius=r*(.59+i*.119);
+      light(bloom.primary.mist,0,0,3*r,.34*Math.exp(-age*4));
+      drawTrails(bloom,radius,age,1);
+    });
+    ctx.restore();
+  }
   async function countdown() {
     setPhase('count');
+    chat.hidden=true;
+    talkStart=time;
+    launchAt=0;
+    sound.soften(.21);
     const number=$('number');
     ending.querySelector('h2').hidden=true;
     ending.querySelector('p').hidden=true;
     for (let n=3;n>0;--n) {
       sound.play('tap');
       number.textContent=n;
-      if (!reduce && number.animate) number.animate([{opacity:0,transform:'scale(.7)'},{opacity:1,transform:'scale(1)'}],{duration:310});
+      if (!reduce) number.animate([{opacity:0,transform:'scale(.7)'},{opacity:1,transform:'scale(1)'}],{duration:310});
       scene.age=0;
-      await wait(reduce?380:820);
+      await linger(.97);
     }
+    number.textContent='';
+    celebration=seeds.map(seed=>makeBloom(seed,'willow'));
+    launchAt=time;
+    sound.play('rise');
+    await linger(reduce ? .68 : 2.22);
     delete world.dataset.complete;
     delete world.dataset.step;
     setPhase('end');
     scene=null;
+    sound.soften(1);
     sound.play('finale');
     ending.querySelector('h2').hidden=false;
     ending.querySelector('p').hidden=false;
     number.textContent='2027';
+    revealTime=time;
     gatherStars(number);
     action.textContent='再种一轮';
     skyIndex=0;
-    nextBurst=time+1.3;
-    burst(W*.19,H*.19,118*scale,seeds[0],'peony');
-    burst(W*.81,H*.2,116*scale,seeds[1],'willow');
-    if (!reduce && ending.animate) {
-      ending.animate([{opacity:0},{opacity:1}],{duration:720});
+    nextBurst=time+2.35;
+    if (!reduce) {
+      ending.animate([{opacity:0},{opacity:1}],{delay:660,duration:950,fill:'backwards'});
+      action.hidden=true;
       hop(rabbit);
       hop(sausage);
+      await linger(1.45);
+      action.hidden=false;
+      action.animate([{opacity:0},{opacity:1}],{duration:450});
     }
   }
-  action.onclick=()=> {
+  action.onclick=()=>{
     if (canPlay()) start();
-    else if (world.dataset.phase==='plant' && world.dataset.complete) {
-      if (spoken<dialogue.length) {
-        aside(dialogue[spoken++]);
-        action.textContent=spoken<dialogue.length ? '继续' : (letter ? '拆开信' : '点亮 2027');
-      } else if (letter) showLetter();
+    else if (world.dataset.phase==='plant' && world.dataset.complete) beginTalk();
+    else if (world.dataset.phase==='talk' && !action.hidden) {
+      if (letter) showLetter();
       else countdown();
     }
   };
